@@ -33,7 +33,8 @@ export class Visee {
     // Orientation réelle du téléphone, lue au gyroscope : 'portrait', 'gauche' (haut du téléphone à gauche)
     // ou 'droite'. Sert quand l'écran ne pivote pas tout seul (rotation verrouillée).
     this.tenue = 'portrait';
-    // Angle d'écran imposé par le jeu quand il fait pivoter l'affichage lui-même (90, -90 ou null).
+    // Angle d'écran imposé (90, -90 ou null). Laissé à null : la vue 3D suit l'écran réel,
+    // seule l'interface pivote quand la rotation est verrouillée.
     this.angleForce = null;
     this.touches = new Set();
     this.surTape = null;
@@ -72,12 +73,15 @@ export class Visee {
   // À appeler directement dans un clic : iOS n'accorde le gyroscope qu'à ce moment-là.
   demanderGyro() {
     const D = window.DeviceOrientationEvent;
+    const M = window.DeviceMotionEvent;
     let demande;
     try {
       demande = D && typeof D.requestPermission === 'function' ? D.requestPermission() : Promise.resolve('granted');
     } catch (e) {
       demande = Promise.resolve('denied');
     }
+    // Le suivi des déplacements utilise aussi l'accéléromètre : même autorisation sur iPhone.
+    try { if (M && typeof M.requestPermission === 'function') M.requestPermission().catch(() => {}); } catch (e) { /* rien */ }
     // Même si la réponse n'est pas « granted », on écoute : certains navigateurs envoient quand même les mesures.
     return Promise.resolve(demande).catch(() => 'denied').then(() => {
       return new Promise(res => {
@@ -105,7 +109,7 @@ export class Visee {
   }
 
   update(dt) {
-    if (this.mode === 'gyro' && this.lecture) {
+    if (this.lecture) {
       const L = this.lecture;
       euler.set(rad(L.beta || 0), rad(L.alpha || 0), -rad(L.gamma || 0), 'YXZ');
       qd.setFromEuler(euler).multiply(Q1);
@@ -115,6 +119,9 @@ export class Visee {
       if (droite.y > 0.6) this.tenue = 'gauche';
       else if (droite.y < -0.6) this.tenue = 'droite';
       else if (haut.y > 0.6) this.tenue = 'portrait';
+    }
+    if (this.mode === 'suivi') return; // le moteur de suivi place lui-même la caméra
+    if (this.mode === 'gyro' && this.lecture) {
       const angle = this.angleForce != null ? rad(this.angleForce) : angleEcran();
       this.cible.copy(qd).multiply(q0.setFromAxisAngle(Z, -angle));
       this.cible.premultiply(qy.setFromAxisAngle(Y, this.decalage));

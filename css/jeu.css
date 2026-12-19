@@ -40,6 +40,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   height: 100%;
 }
 #camera { object-fit: cover; display: none; background: #000; }
+#xr { display: none; }
+body.suivi #xr { display: block; }
+body.suivi #scene, body.suivi #camera { display: none; }
 
 /* Rotation faite par le jeu : la couche prend les dimensions d'un écran en paysage et pivote.
    Les éléments « fixed » à l'intérieur se placent alors dans la couche pivotée. */
@@ -126,12 +129,10 @@ body.ar #camera { display: block; }
 #viseur.touche .croix { stroke: #fff; }
 
 .annonce {
-  position: absolute; left: 50%; bottom: var(--bas);
-  transform: translateX(-50%);
+  position: absolute; bottom: var(--bas);
+  /* entre le radar (à gauche) et le compteur laser (à droite) */
+  left: calc(var(--gauche) + 206px); right: calc(var(--droite) + 280px);
   display: flex; flex-direction: column; align-items: center; gap: 4px;
-  width: max-content;
-  max-width: min(380px, calc(100vw - 2 * var(--gauche) - 470px));
-  min-width: 240px;
   text-align: center;
   padding: 10px 16px; border-radius: 16px;
   background: rgba(10, 12, 18, 0.66);
@@ -140,7 +141,7 @@ body.ar #camera { display: block; }
 .annonce strong { font-size: 22px; letter-spacing: 0.06em; }
 .annonce span { font-size: 13px; color: var(--label); line-height: 1.35; }
 .annonce.visible { animation: annonce 3.6s ease forwards; }
-@keyframes annonce { 0% { opacity: 0; transform: translate(-50%, 12px); } 10%, 82% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, 6px); } }
+@keyframes annonce { 0% { opacity: 0; translate: 0 12px; } 10%, 82% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 6px; } }
 
 .bas-gauche, .bas-droite { position: absolute; bottom: var(--bas); display: flex; align-items: flex-end; gap: 12px; }
 .bas-gauche { left: var(--gauche); }
@@ -170,9 +171,36 @@ body.ar #camera { display: block; }
 }
 #radar { width: 92px; height: 92px; }
 .charges { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding: 8px 12px; margin-bottom: 4px; }
-#points-charges { display: flex; gap: 6px; }
-#points-charges span { width: 12px; height: 12px; border-radius: 6px; border: 1.5px solid rgba(220, 238, 255, 0.5); }
-#points-charges span.plein { background: var(--accent); border-color: var(--accent); }
+#points-charges { display: flex; gap: 4px; }
+#points-charges span { width: 8px; height: 14px; border-radius: 3px; border: 1.5px solid rgba(255, 120, 100, 0.5); }
+#points-charges span.plein { background: #ff5a44; border-color: #ff5a44; box-shadow: 0 0 6px rgba(255, 70, 50, 0.7); }
+.charges.vide #t-charges { color: #ff7a66; }
+
+.colonne { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.petit-bouton {
+  width: 64px; height: 64px;
+  font-size: 8px; letter-spacing: 0.02em;
+  background: rgba(10, 14, 22, 0.6);
+}
+.petit-bouton svg { margin-bottom: 1px; }
+.melee { border: 2px solid rgba(255, 211, 110, 0.85); color: var(--or); box-shadow: 0 0 14px rgba(255, 211, 110, 0.22); }
+.melee.attente { opacity: 0.45; }
+.recharge {
+  border: 2px solid rgba(255, 110, 90, 0.85); color: #ff8a78;
+  box-shadow: 0 0 14px rgba(255, 90, 70, 0.2);
+  background: conic-gradient(rgba(255, 90, 70, 0.45) calc(var(--p, 0) * 1turn), rgba(10, 14, 22, 0.6) 0);
+}
+.recharge.appel { animation: appel 0.6s ease-in-out infinite; }
+@keyframes appel { 50% { box-shadow: 0 0 26px rgba(255, 90, 70, 0.85); transform: scale(1.08); } }
+
+.suivi-etat {
+  position: absolute; left: 50%; top: calc(var(--haut) + 96px); transform: translateX(-50%);
+  padding: 4px 12px; border-radius: 12px; font-size: 12px;
+  background: rgba(10, 12, 18, 0.7); color: var(--label);
+}
+.suivi-etat[hidden] { display: none; }
+.credit { font-size: 11px; line-height: 1.4; color: rgba(207, 230, 255, 0.55) !important; margin: 14px 0 0 !important; }
+.credit a { color: rgba(139, 233, 255, 0.8); }
 
 .popup {
   position: absolute;
@@ -185,6 +213,7 @@ body.ar #camera { display: block; }
 }
 .popup.illusion { color: #d9c2ff; text-shadow: 0 0 8px rgba(201, 167, 255, 0.7), 0 1px 2px #000; }
 .popup.bonus { color: var(--vert); text-shadow: 0 0 8px rgba(124, 242, 154, 0.7), 0 1px 2px #000; }
+.popup.melee { color: var(--or); font-size: 18px; }
 @keyframes monte { from { opacity: 1; margin-top: 0; } to { opacity: 0; margin-top: -48px; } }
 
 /* ---------- Écrans ---------- */
@@ -229,21 +258,22 @@ body.portrait .piste { width: 80px; }
 body.portrait .score { min-width: 0; }
 body.portrait #t-score { font-size: 18px; }
 body.portrait .bas-droite { flex-direction: column; align-items: flex-end; gap: 8px; }
+body.portrait .petit-bouton { width: 58px; height: 58px; }
 body.portrait .charges { margin-bottom: 0; padding: 6px 10px; }
 body.portrait .grappin { width: 76px; height: 76px; }
 body.portrait .tir { width: 86px; height: 86px; }
 body.portrait #radar { width: 80px; height: 80px; }
-body.portrait .annonce { top: calc(var(--haut) + 104px); bottom: auto; max-width: 88vw; }
+body.portrait .annonce { top: calc(var(--haut) + 104px); bottom: auto; left: var(--gauche); right: var(--droite); }
 
 /* Écrans étroits : l'annonce passe sous la barre du haut */
 @media (max-width: 760px) {
-  .annonce { bottom: auto; top: calc(var(--haut) + 56px); min-width: 0; max-width: 62vw; padding: 8px 14px; }
+  .annonce { bottom: auto; top: calc(var(--haut) + 56px); left: calc(var(--gauche) + 60px); right: calc(var(--droite) + 60px); padding: 8px 14px; }
   .annonce strong { font-size: 19px; }
   .annonce span { font-size: 12px; }
 }
 
 /* En rotation faite par le jeu, l'écran est large : l'annonce reprend sa place en bas */
-body.force-paysage .annonce { top: auto; bottom: var(--bas); min-width: 240px; max-width: min(380px, calc(var(--couche-l) - 520px)); }
+body.force-paysage .annonce { top: auto; bottom: var(--bas); left: calc(var(--gauche) + 206px); right: calc(var(--droite) + 280px); }
 body.force-paysage .annonce strong { font-size: 22px; }
 body.force-paysage .annonce span { font-size: 13px; }
 
@@ -251,6 +281,8 @@ body.force-paysage .annonce span { font-size: 13px; }
 @media (max-height: 360px) {
   .grappin { width: 76px; height: 76px; }
   .tir { width: 84px; height: 84px; }
+  .petit-bouton { width: 54px; height: 54px; font-size: 8px; }
+  .colonne { gap: 6px; }
   #radar { width: 80px; height: 80px; }
   .piste { width: 100px; }
 }

@@ -2,7 +2,10 @@
 import * as THREE from 'three';
 import { SPECTRES, ORDRE, JOUEUR, HAUTEUR_YEUX } from './config.js';
 
-export const SOL = -HAUTEUR_YEUX;
+// Le sol est à y = 0 et les yeux du joueur à HAUTEUR_YEUX (y monte avec le joueur en suivi des déplacements).
+export const SOL = 0;
+// Position du joueur (celle de la caméra), mise à jour à chaque image par main.js.
+export const joueur = new THREE.Vector3(0, HAUTEUR_YEUX, 0);
 
 // ---------- Shader : retire le fond vert en direct et gère éclairs, fondu, dissolution ----------
 const VERT = /* glsl */`
@@ -184,6 +187,9 @@ export function estOpaque(s, uv) {
 }
 
 // ---------- Spectre ----------
+// Chaque spectre a une position fixe dans la pièce (x, z). À chaque image, on recalcule sa distance (r)
+// et sa direction (ang) par rapport au joueur : si le joueur se déplace, le spectre reste où il est,
+// puis reprend sa marche vers la nouvelle position du joueur.
 export class Spectre {
   constructor(scene, type, opts = {}) {
     this.scene = scene;
@@ -196,6 +202,8 @@ export class Spectre {
     this.cycle = Math.random();
     this.sens = Math.random() < 0.5 ? -1 : 1;
     this.chuchote = 1.5 + Math.random() * 2;
+    this.poussee = 0;
+    this.etourdi = 0;
 
     let tex, aspect;
     if (this.def.image) {
@@ -241,14 +249,24 @@ export class Spectre {
       this.y = SOL - this.h / 2;
     } else if (this.def.comportement === 'statue') {
       this.r = opts.r ?? 6 + Math.random() * 2;
-      this.y = 2.6 + this.h / 2;
+      this.y = SOL + 3.0 + this.h / 2;
     }
     this.placer();
   }
 
+  // Distance et direction par rapport au joueur, à partir de la position dans la pièce.
+  situer() {
+    const dx = this.x - joueur.x, dz = this.z - joueur.z;
+    this.r = Math.hypot(dx, dz);
+    this.ang = Math.atan2(dx, -dz);
+  }
+
+  // Position dans la pièce à partir de la distance et de la direction.
   placer() {
-    this.mesh.position.set(Math.sin(this.ang) * this.r, this.y, -Math.cos(this.ang) * this.r);
-    this.mesh.lookAt(0, this.y * 0.45, 0);
+    this.x = joueur.x + Math.sin(this.ang) * this.r;
+    this.z = joueur.z - Math.cos(this.ang) * this.r;
+    this.mesh.position.set(this.x, this.y, this.z);
+    this.mesh.lookAt(joueur.x, this.y + (joueur.y - this.y) * 0.55, joueur.z);
   }
 
   // Renvoie 'touche' quand il frappe le joueur, 'fini' quand il peut être retiré.
@@ -257,6 +275,7 @@ export class Spectre {
     const u = this.mat.uniforms;
     u.uTemps.value += dt;
     u.uFlash.value = Math.max(0, u.uFlash.value - dt * 6);
+    this.situer();
 
     if (this.etat === 'mort') {
       this.mort += dt;
@@ -276,6 +295,20 @@ export class Spectre {
     }
 
     u.uOpacite.value = Math.min(1, u.uOpacite.value + dt * 1.2);
+
+    // Repoussé par la mêlée : il recule, puis reste étourdi un instant.
+    if (this.poussee > 0) {
+      const d = Math.min(this.poussee, dt * 14);
+      this.r += d;
+      this.poussee -= d;
+    }
+    if (this.etourdi > 0) {
+      this.etourdi -= dt;
+      u.uSecousse.value = Math.random() < 0.4 ? (Math.random() - 0.5) * 0.12 : u.uSecousse.value * 0.7;
+      this.placer();
+      return null;
+    }
+
     const v = this.def.vitesse * (ctx.multVitesse || 1);
     switch (this.def.comportement) {
       case 'saccade': {
@@ -340,9 +373,18 @@ export class Spectre {
   toucher() {
     this.mat.uniforms.uFlash.value = 1;
     this.pv -= 1;
-    if (this.etat === 'approche') this.r += 0.35;
+    if (this.etat === 'approche') this.poussee += 0.35;
     if (this.pv <= 0) { this.mourir(); return true; }
     return false;
+  }
+
+  // Coup de mêlée : recul et étourdissement. Interrompt une attaque en cours.
+  repousser(distance, duree) {
+    if (this.etat === 'mort') return;
+    if (this.etat === 'attaque') { this.etat = 'approche'; this.aFrappe = false; }
+    this.poussee = Math.max(this.poussee, distance);
+    this.etourdi = Math.max(this.etourdi, duree);
+    this.mat.uniforms.uFlash.value = 0.6;
   }
 
   mourir() {
@@ -457,8 +499,18 @@ export class Particules {
     this.aCol = new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('position', this.aPos);
     g.setAttribute('color', this.aCol);
+    const c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const x = c.getContext('2d');
+    const d = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+    d.addColorStop(0, 'rgba(255,255,255,1)');
+    d.addColorStop(0.35, 'rgba(255,255,255,0.6)');
+    d.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = d;
+    x.fillRect(0, 0, 32, 32);
     this.points = new THREE.Points(g, new THREE.PointsMaterial({
-      size: 0.07, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+      size: 0.06, map: new THREE.CanvasTexture(c), vertexColors: true, transparent: true,
+      blending: THREE.AdditiveBlending, depthWrite: false
     }));
     this.points.frustumCulled = false;
     scene.add(this.points);

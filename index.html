@@ -22,12 +22,15 @@
 
 <video id="camera" playsinline muted autoplay></video>
 
-<!-- Tout ce qui suit pivote d'un bloc quand le téléphone est en paysage mais que l'écran reste en portrait. -->
-<div id="couche">
+<!-- La vue du monde ne pivote jamais : elle suit l'écran réel du téléphone. -->
 <div id="monde">
   <canvas id="scene"></canvas>
+  <canvas id="xr"></canvas>
   <canvas id="effets"></canvas>
 </div>
+
+<!-- L'interface pivote d'un bloc quand le téléphone est en paysage mais que l'écran reste en portrait. -->
+<div id="couche">
 <div id="ombre"></div>
 <div id="degats"></div>
 <div id="zone" aria-hidden="true"></div>
@@ -74,23 +77,37 @@
 
   <div id="annonce" class="annonce" hidden><strong></strong><span></span></div>
 
+  <div id="suivi-etat" class="suivi-etat" hidden>Suivi limité : bouge doucement le téléphone</div>
+
   <div class="bas-gauche">
-    <button id="btn-grappin" class="action grappin" aria-label="Lancer le grappin">
-      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path d="M16 3 V18 M16 18 C16 25 8 25 8 19 M16 18 C16 25 24 25 24 19 M11 6 H21" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
-      Grappin
-    </button>
+    <div class="colonne">
+      <button id="btn-melee" class="action petit-bouton melee" aria-label="Mêlée : repousser les spectres trop proches">
+        <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><path d="M6 16 H20 M14 9 L21 16 L14 23" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M25 7 C29 12 29 20 25 25" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        Mêlée
+      </button>
+      <button id="btn-grappin" class="action grappin" aria-label="Lancer le grappin">
+        <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path d="M16 3 V18 M16 18 C16 25 8 25 8 19 M16 18 C16 25 24 25 24 19 M11 6 H21" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+        Grappin
+      </button>
+    </div>
     <canvas id="radar" width="184" height="184" role="img" aria-label="Radar des spectres et des bonus"></canvas>
   </div>
 
   <div class="bas-droite">
     <div class="panneau charges">
-      <span class="petit" id="t-charges">Charges 6 / 6</span>
+      <span class="petit" id="t-charges">Laser 12 / 12</span>
       <div id="points-charges"></div>
     </div>
-    <button id="btn-tir" class="action tir" aria-label="Tirer">
-      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M18 2 L7 18 H15 L13 30 L25 13 H17 Z" fill="currentColor"/></svg>
-      Tirer
-    </button>
+    <div class="colonne">
+      <button id="btn-recharge" class="action petit-bouton recharge" aria-label="Recharger l'arme">
+        <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><path d="M25 16 A9 9 0 1 1 21.5 8.9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M22 3.5 L22.2 9.6 L16.2 9.4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Recharger
+      </button>
+      <button id="btn-tir" class="action tir" aria-label="Tirer">
+        <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M18 2 L7 18 H15 L13 30 L25 13 H17 Z" fill="currentColor"/></svg>
+        Tirer
+      </button>
+    </div>
   </div>
 </div>
 
@@ -107,6 +124,7 @@
     <p id="t-chargement" class="note">Chargement des spectres…</p>
     <p id="t-mode" class="note" aria-live="polite"></p>
     <p class="note">Record : <span id="t-record">0</span></p>
+    <p class="credit">Suivi des déplacements : 8th Wall Engine © 2026 Niantic Spatial, Inc., créateur du moteur. Utilisé sous l'<a href="https://github.com/8thwall/engine/blob/main/LICENSE" target="_blank" rel="noopener">XR Engine License Agreement</a>, fourni « tel quel », sans aucune garantie.</p>
   </div>
 </section>
 

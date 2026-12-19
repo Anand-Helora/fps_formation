@@ -4,10 +4,18 @@ Jeu de tir en réalité augmentée pour iPhone, qui tourne directement dans Safa
 
 ## Jouer
 
-- **Tirer** (bouton bleu à droite) : maintenir pour tirer en continu. Six charges, qui se rechargent dès que tu relâches un peu.
-- **Grappin** (bouton vert à gauche) : vise un bonus qui tombe et lance le grappin pour le ramener (+ Vie ou + Bouclier).
+- **Tirer** (gros bouton bleu à droite) : tirs laser façon blaster, maintenir pour tirer en continu. Le chargeur contient 12 tirs.
+- **Recharger** (petit bouton rouge au-dessus de Tirer) : recharge le laser en 1,3 seconde. Il clignote quand le chargeur est vide.
+- **Grappin** (gros bouton vert à gauche) : vise un bonus qui tombe et lance le grappin pour le ramener (+ Vie ou + Bouclier).
+- **Mêlée** (petit bouton jaune au-dessus du Grappin) : repousse les spectres trop proches devant toi et les étourdit un instant. Ça interrompt leur attaque.
 - **Radar** : spectres en orange (rouge quand ils sont tout près), bonus en vert. Des flèches au bord de l'écran montrent les spectres hors de vue.
-- Sans gyroscope (ordinateur) : fais glisser pour viser, clic ou Espace pour tirer, G pour le grappin, P pour la pause.
+- Sans gyroscope (ordinateur) : fais glisser pour viser, clic ou Espace pour tirer, R pour recharger, F pour la mêlée, G pour le grappin, P pour la pause.
+
+## Se déplacer dans la pièce
+
+En réalité augmentée sur téléphone, le jeu suit tes déplacements avec le moteur 8th Wall : les spectres ont une place fixe dans la pièce. Si tu marches, ils restent où ils sont, puis reprennent leur marche vers toi. Le moteur (environ 7 Mo) se télécharge au lancement de la réalité augmentée. S'il ne démarre pas, le jeu repasse automatiquement en mode caméra + gyroscope : les spectres restent alors placés autour de toi.
+
+Si l'écran reste en portrait (rotation verrouillée) alors que tu tiens le téléphone en paysage, l'interface pivote toute seule.
 
 ## Les sept spectres
 
@@ -54,11 +62,17 @@ Tout l'équilibrage est dans `js/config.js` : points de vie, vitesse, dégâts e
 - `css/jeu.css` : l'apparence
 - `js/main.js` : la boucle de jeu, le tir, le grappin, les vagues, le radar
 - `js/spectre.js` : les spectres (détourage du fond vert, comportements), les bonus, les particules
+- `js/laser.js` : les tirs laser
+- `js/suivi.js` : le suivi des déplacements (moteur 8th Wall)
 - `js/visee.js` : la visée au gyroscope, ou au doigt et au clavier
 - `js/son.js` : les sons, fabriqués en direct (aucun fichier son)
 - `js/config.js` : les réglages
 
 Le jeu utilise [Three.js](https://threejs.org), chargé depuis un CDN. Aucune installation n'est nécessaire.
+
+## Crédits et licences
+
+Suivi des déplacements : **8th Wall Engine © 2026 Niantic Spatial, Inc.**, créateur du moteur. Le moteur est utilisé sous l'[XR Engine License Agreement](https://github.com/8thwall/engine/blob/main/LICENSE) et chargé tel quel depuis jsDelivr ; il n'est pas copié dans ce dépôt. Il est fourni « tel quel », sans aucune garantie (voir la licence). Cette licence interdit notamment de vendre un produit dont l'intérêt repose surtout sur le moteur.
 
 ## Pour plus tard
 

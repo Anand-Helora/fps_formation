@@ -54,13 +54,23 @@ export const JOUEUR = {
   vie: 100,
   bouclier: 50,
   bouclierMax: 100,
-  charges: 6,          // tirs avant de devoir attendre
-  cadence: 0.2,        // secondes entre deux tirs
-  recharge: 0.45,      // secondes pour récupérer une charge
+  chargeur: 12,        // tirs laser avant de devoir recharger
+  cadence: 0.18,       // secondes entre deux tirs
+  rechargement: 1.3,   // secondes pour recharger (bouton Recharger)
+  vitesseLaser: 30,    // m/s : assez lent pour voir le trait voyager
   porteeAttaque: 1.35, // distance (m) à laquelle un spectre frappe
   degatsLeurre: 10,
   soinVie: 35,
   soinBouclier: 40
+};
+
+// Mêlée : repousse les spectres trop proches, devant soi.
+export const MELEE = {
+  portee: 3.2,         // m
+  demiAngle: 70,       // degrés de part et d'autre du regard
+  recul: 3.5,          // m de recul
+  etourdi: 0.9,        // secondes pendant lesquelles le spectre ne peut pas avancer
+  attente: 1.6         // secondes avant de pouvoir recommencer
 };
 
 // Hauteur des yeux au-dessus du sol (m) : le sol est à -HAUTEUR_YEUX.

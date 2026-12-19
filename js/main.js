@@ -1,32 +1,42 @@
 // Chasse aux spectres : boucle de jeu.
 import * as THREE from 'three';
-import { SPECTRES, ORDRE, JOUEUR, composerVague } from './config.js';
+import { SPECTRES, ORDRE, JOUEUR, MELEE, HAUTEUR_YEUX, composerVague } from './config.js';
 import { Visee } from './visee.js';
 import { Son } from './son.js';
-import { Spectre, Bonus, Particules, prechargerMedias, estOpaque, SOL } from './spectre.js';
+import { Spectre, Bonus, Particules, prechargerMedias, estOpaque, SOL, joueur } from './spectre.js';
+import { Lasers } from './laser.js';
+import { suiviPossible, demarrerSuivi, arreterSuivi } from './suivi.js';
 
 const $ = id => document.getElementById(id);
 const lerp = THREE.MathUtils.lerp;
 const clamp = THREE.MathUtils.clamp;
+const rad = THREE.MathUtils.degToRad;
 
 // ---------- Rendu 3D ----------
-const toile = $('scene');
-const renderer = new THREE.WebGLRenderer({ canvas: toile, antialias: true, alpha: true, powerPreference: 'high-performance' });
+// Sans suivi des déplacements, le jeu dessine lui-même la scène sur #scene, par-dessus la vidéo de
+// la caméra. Avec le suivi, c'est le moteur 8th Wall qui dessine la caméra et la scène sur #xr :
+// tout le contenu du jeu (groupe « contenu ») passe alors dans sa scène.
+const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.setClearColor(0x000000, 0);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 120);
-scene.add(camera);
+const cameraJeu = new THREE.PerspectiveCamera(60, 1, 0.05, 120);
+cameraJeu.position.set(0, HAUTEUR_YEUX, 0);
+scene.add(cameraJeu);
+let camera = cameraJeu;
 const decor = creerDecor();
 scene.add(decor);
-const particules = new Particules(scene);
+const contenu = new THREE.Group();
+scene.add(contenu);
+const particules = new Particules(contenu);
+const lasers = new Lasers(contenu, JOUEUR.vitesseLaser);
 
 const fx = $('effets');
 const fxc = fx.getContext('2d');
 const radar = $('radar');
 const rc = radar.getContext('2d');
 
-const visee = new Visee(camera, $('zone'));
+const visee = new Visee(cameraJeu, $('zone'));
 const son = new Son();
 const raycaster = new THREE.Raycaster();
 const CENTRE = new THREE.Vector2(0, 0);
@@ -36,6 +46,7 @@ const _f = new THREE.Vector3();
 // ---------- État ----------
 let etat = 'accueil';
 let modeCamera = false;
+let suivi = null;          // { XR8, scene, camera, renderer } quand le suivi des déplacements tourne
 let spectres = [];
 let bonus = [];
 let vague = null;
@@ -43,11 +54,11 @@ let aApparaitre = [];
 let prochain = 0;
 let finVague = -1;
 let vie = 0, bouclier = 0, charges = 0, score = 0;
-let depuisTir = 9, recharge = 0, attenteTir = 0, attenteGrappin = 0;
+let attenteTir = 0, attenteGrappin = 0, attenteMelee = 0, rechargement = 0;
 let tirEnfonce = false;
 let secousse = 0, flashDegats = 0, battement = 0, recul = 0, marqueur = 0;
 let corde = null;
-const traces = [];
+const ondes = [];
 let meilleur = lireRecord();
 let verrouEcran = null;
 
@@ -80,6 +91,7 @@ function creerDecor() {
     })
   );
   ciel.renderOrder = -10;
+  ciel.position.y = HAUTEUR_YEUX;
   g.add(ciel);
   const grille = new THREE.GridHelper(80, 80, 0x3a4256, 0x232838);
   grille.position.y = SOL;
@@ -95,26 +107,24 @@ function creerDecor() {
   return g;
 }
 
-// ---------- Disposition : paysage, portrait, ou paysage imposé par le jeu ----------
-// Si l'écran reste en portrait (rotation verrouillée, ou appli qui ne pivote pas) alors que le
-// téléphone est tenu en paysage, le jeu fait pivoter lui-même tout l'affichage d'un quart de tour.
+// ---------- Disposition ----------
+// La vue du monde suit toujours l'écran réel. Si l'écran reste en portrait (rotation verrouillée,
+// ou appli qui ne pivote pas) alors que le téléphone est tenu en paysage, seule l'interface pivote
+// d'un quart de tour pour rester lisible.
 let angleForce = null;
 let dispo = '';
-function L() { return angleForce != null ? innerHeight : innerWidth; }
-function H() { return angleForce != null ? innerWidth : innerHeight; }
 
 function appliquerDisposition() {
   const ecranPortrait = innerHeight > innerWidth;
   let force = null;
-  if (ecranPortrait && visee.mode === 'gyro') {
+  if (ecranPortrait && (visee.mode === 'gyro' || visee.mode === 'suivi')) {
     if (visee.tenue === 'gauche') force = 90;
     else if (visee.tenue === 'droite') force = -90;
   }
-  const cle = `${innerWidth}x${innerHeight}:${force}`;
+  const cle = `${innerWidth}x${innerHeight}:${force}:${!!suivi}`;
   if (cle === dispo) return;
   dispo = cle;
   angleForce = force;
-  visee.angleForce = force;
   const b = document.body;
   b.classList.toggle('force-paysage', force != null);
   b.classList.toggle('portrait', ecranPortrait && force == null);
@@ -126,20 +136,42 @@ function appliquerDisposition() {
   redimensionner();
 }
 
-// ---------- Taille de l'écran ----------
+// Dimensions de l'interface (pivotée ou non).
+function largeurCouche() { return angleForce != null ? innerHeight : innerWidth; }
+function hauteurCouche() { return angleForce != null ? innerWidth : innerHeight; }
+
+// Point de l'écran réel -> point dans l'interface (pivotée ou non).
+function versCouche(x, y) {
+  if (angleForce == null) return { x, y };
+  const W = innerWidth, H = innerHeight, Lc = innerHeight, Hc = innerWidth;
+  if (angleForce === 90) return { x: Lc / 2 + (y - H / 2), y: Hc / 2 - (x - W / 2) };
+  return { x: Lc / 2 - (y - H / 2), y: Hc / 2 + (x - W / 2) };
+}
+
+// Centre d'un bouton de l'interface, en coordonnées de l'écran réel (tient compte de la rotation).
+function centreBouton(id) {
+  const r = $(id).getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
 function redimensionner() {
-  const w = L(), h = H();
+  const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
-  camera.aspect = w / h;
+  cameraJeu.aspect = w / h;
   const long = modeCamera ? 65 : 80; // champ de vision sur le grand côté de l'écran
-  camera.fov = w >= h
-    ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(long / 2)) / camera.aspect))
+  cameraJeu.fov = w >= h
+    ? THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(rad(long / 2)) / cameraJeu.aspect))
     : long;
-  camera.updateProjectionMatrix();
+  cameraJeu.updateProjectionMatrix();
   const d = Math.min(devicePixelRatio, 2);
   fx.width = Math.round(w * d);
   fx.height = Math.round(h * d);
   fxc.setTransform(d, 0, 0, d, 0, 0);
+  if (suivi) {
+    const xr = $('xr');
+    xr.width = Math.round(w * d);
+    xr.height = Math.round(h * d);
+  }
 }
 addEventListener('resize', appliquerDisposition);
 addEventListener('orientationchange', () => setTimeout(appliquerDisposition, 200));
@@ -149,7 +181,7 @@ function versCamera(pos) { return _v.copy(pos).applyMatrix4(camera.matrixWorldIn
 function versEcran(pos) {
   const devant = versCamera(pos).z < 0;
   const p = pos.clone().project(camera);
-  return { x: (p.x + 1) / 2 * L(), y: (1 - p.y) / 2 * H(), devant, dedans: devant && Math.abs(p.x) < 1 && Math.abs(p.y) < 1 };
+  return { x: (p.x + 1) / 2 * innerWidth, y: (1 - p.y) / 2 * innerHeight, devant, dedans: devant && Math.abs(p.x) < 1 && Math.abs(p.y) < 1 };
 }
 function estVu(pos, f = 0.85) {
   if (versCamera(pos).z >= 0) return false;
@@ -163,6 +195,11 @@ function panDe(pos) {
 function capCamera() {
   camera.getWorldDirection(_f);
   return Math.atan2(_f.x, -_f.z);
+}
+// Point de l'écran réel -> point dans la scène, à « distance » mètres devant la caméra.
+function versScene(x, y, distance) {
+  raycaster.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
+  return raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, distance);
 }
 
 // ---------- Écrans ----------
@@ -184,16 +221,19 @@ function annoncer(titre, texte) {
   annonceMinuteur = setTimeout(() => { a.hidden = true; }, 3600);
 }
 
-function popup(pos, texte, classe = '') {
-  const e = versEcran(pos);
-  if (!e.dedans) return;
+function popupEcran(x, y, texte, classe = '') {
+  const c = versCouche(x, y);
   const d = document.createElement('div');
   d.className = 'popup ' + classe;
   d.textContent = texte;
-  d.style.left = e.x + 'px';
-  d.style.top = e.y + 'px';
+  d.style.left = c.x + 'px';
+  d.style.top = c.y + 'px';
   $('popups').appendChild(d);
   setTimeout(() => d.remove(), 950);
+}
+function popup(pos, texte, classe = '') {
+  const e = versEcran(pos);
+  if (e.dedans) popupEcran(e.x, e.y, texte, classe);
 }
 
 // ---------- HUD ----------
@@ -213,14 +253,18 @@ function majHud() {
     const n = aApparaitre.length + spectres.filter(s => !s.leurre && s.etat !== 'mort').length;
     ecrire('t-restants', n > 1 ? n + ' spectres restants' : (n === 1 ? '1 spectre restant' : 'Vague terminée'));
   }
-  ecrire('t-charges', `Charges ${charges} / ${JOUEUR.charges}`);
+  ecrire('t-charges', rechargement > 0 ? 'Recharge…' : (charges ? `Laser ${charges} / ${JOUEUR.chargeur}` : 'Vide : recharge !'));
   const pts = $('points-charges');
-  if (pts.childElementCount !== JOUEUR.charges) {
+  if (pts.childElementCount !== JOUEUR.chargeur) {
     pts.innerHTML = '';
-    for (let i = 0; i < JOUEUR.charges; i++) pts.appendChild(document.createElement('span'));
+    for (let i = 0; i < JOUEUR.chargeur; i++) pts.appendChild(document.createElement('span'));
   }
   [...pts.children].forEach((s, i) => s.classList.toggle('plein', i < charges));
+  pts.parentElement.classList.toggle('vide', charges === 0);
+  const rech = $('btn-recharge');
+  rech.classList.toggle('appel', charges === 0 && rechargement <= 0);
   $('btn-grappin').classList.toggle('attente', attenteGrappin > 0 || !!corde);
+  $('btn-melee').classList.toggle('attente', attenteMelee > 0);
 }
 
 // ---------- Partie ----------
@@ -229,19 +273,20 @@ function nettoyer() {
   spectres = [];
   bonus.forEach(b => b.detruire());
   bonus = [];
+  lasers.vider();
   corde = null;
-  traces.length = 0;
+  ondes.length = 0;
 }
 
 function nouvellePartie() {
   nettoyer();
   vie = JOUEUR.vie;
   bouclier = JOUEUR.bouclier;
-  charges = JOUEUR.charges;
+  charges = JOUEUR.chargeur;
   score = 0;
-  depuisTir = 9; recharge = 0; attenteTir = 0; attenteGrappin = 0;
+  attenteTir = 0; attenteGrappin = 0; attenteMelee = 0; rechargement = 0;
   secousse = 0; flashDegats = 0;
-  visee.recentrer();
+  if (!suivi) visee.recentrer();
   etat = 'jeu';
   montrer(null);
   son.ambiance(true);
@@ -263,15 +308,16 @@ function lancerVague(n) {
 }
 
 function apparaitre(type) {
-  const s = new Spectre(scene, type);
+  const s = new Spectre(contenu, type);
   spectres.push(s);
   if (SPECTRES[type].comportement === 'illusions') {
     for (const d of [-0.5, 0.5]) {
-      const l = new Spectre(scene, type, { leurre: true, r: s.r, ang: s.ang + d });
+      const l = new Spectre(contenu, type, { leurre: true, r: s.r, ang: s.ang + d });
       l.maitre = s;
       spectres.push(l);
     }
   }
+  return s;
 }
 
 function lacherBonus(pos) {
@@ -281,21 +327,23 @@ function lacherBonus(pos) {
     p = pos.clone();
   } else {
     const a = capCamera() + (Math.random() - 0.5) * 2.2, r = 3.5 + Math.random() * 2;
-    p = new THREE.Vector3(Math.sin(a) * r, 2.4, -Math.cos(a) * r);
+    p = new THREE.Vector3(joueur.x + Math.sin(a) * r, SOL + 2.5, joueur.z - Math.cos(a) * r);
   }
-  bonus.push(new Bonus(scene, type, p));
+  bonus.push(new Bonus(contenu, type, p));
 }
 
+// ---------- Tir laser ----------
 function tirer() {
-  if (attenteTir > 0) return;
-  if (charges <= 0) { son.vide(); attenteTir = 0.25; return; }
+  if (attenteTir > 0 || rechargement > 0) return;
+  if (charges <= 0) { son.vide(); attenteTir = 0.3; majHud(); return; }
   attenteTir = JOUEUR.cadence;
   charges--;
-  depuisTir = 0;
   recul = 1;
   son.tir();
 
+  // Ce que vise le centre de l'écran (au pixel près sur le corps du spectre).
   raycaster.setFromCamera(CENTRE, camera);
+  const direction = raycaster.ray.direction.clone();
   const cibles = spectres.filter(s => s.etat !== 'mort').map(s => s.mesh);
   let touche = null, point = null;
   for (const h of raycaster.intersectObjects(cibles, false)) {
@@ -303,17 +351,28 @@ function tirer() {
     const s = h.object.userData.spectre;
     if (estOpaque(s, h.uv)) { touche = s; point = h.point; break; }
   }
-  const x0 = L() - 120, y0 = H() - 64;
-  if (touche) {
-    const e = versEcran(point);
-    traces.push({ x0, y0, x1: e.x, y1: e.y, t: 0 });
-    particules.eclat(point, 10, 0xbfe9ff);
+  // Le trait part du canon, du côté du bouton Tirer, et file vers la cible.
+  const b = centreBouton('btn-tir');
+  const depart = versScene(lerp(innerWidth / 2, b.x, 0.8), lerp(innerHeight / 2, b.y, 0.8), 0.5);
+  const arrivee = point ? point.clone() : camera.position.clone().addScaledVector(direction, 40);
+  const decalage = touche ? point.clone().sub(touche.mesh.position) : null;
+  lasers.tirer(depart, arrivee, () => {
+    if (!touche || touche.etat === 'mort') return;
+    const ici = touche.mesh.position.clone().add(decalage);
+    lasers.eclair(ici, 0.45, 0.12);
+    particules.eclat(ici, 12, 0xff6a50);
     son.impact();
     marqueur = 1;
-    if (touche.toucher()) tuer(touche, point);
-  } else {
-    traces.push({ x0, y0, x1: L() / 2, y1: H() / 2, t: 0 });
-  }
+    if (touche.toucher()) tuer(touche, ici);
+  });
+  majHud();
+}
+
+function recharger() {
+  if (rechargement > 0 || charges >= JOUEUR.chargeur) return;
+  rechargement = JOUEUR.rechargement;
+  tirEnfonce = false;
+  son.recharge(JOUEUR.rechargement);
   majHud();
 }
 
@@ -330,12 +389,37 @@ function tuer(s, point) {
   if (Math.random() < (vie < 40 ? 0.3 : 0.15)) lacherBonus(s.mesh.position);
 }
 
+// ---------- Mêlée : repousse les spectres trop proches, devant soi ----------
+function melee() {
+  if (attenteMelee > 0) return;
+  attenteMelee = MELEE.attente;
+  son.melee();
+  secousse = Math.max(secousse, 0.35);
+  ondes.push({ t: 0 });
+  camera.getWorldDirection(_f);
+  const capRegard = Math.atan2(_f.x, -_f.z);
+  let n = 0;
+  for (const s of spectres) {
+    if (s.etat === 'mort') continue;
+    s.situer();
+    if (s.r > MELEE.portee) continue;
+    let ecart = Math.abs(s.ang - capRegard) % (Math.PI * 2);
+    if (ecart > Math.PI) ecart = Math.PI * 2 - ecart;
+    if (ecart > rad(MELEE.demiAngle)) continue;
+    s.repousser(MELEE.recul, MELEE.etourdi);
+    particules.eclat(s.mesh.position, 18, 0xffd36e);
+    n++;
+  }
+  if (n) popupEcran(innerWidth / 2, innerHeight / 2 - 60, n > 1 ? `Repoussés ×${n}` : 'Repoussé !', 'melee');
+  majHud();
+}
+
 function grappin() {
   if (attenteGrappin > 0 || corde) return;
   attenteGrappin = 1;
   son.grappin();
   camera.getWorldDirection(_f);
-  let choix = null, meilleurAngle = THREE.MathUtils.degToRad(9);
+  let choix = null, meilleurAngle = rad(9);
   for (const b of bonus) {
     if (b.etat !== 'libre') continue;
     const a = b.sprite.position.clone().sub(camera.position).normalize().angleTo(_f);
@@ -350,13 +434,7 @@ function prendreBonus(b) {
   if (b.type === 'vie') vie = Math.min(JOUEUR.vie, vie + JOUEUR.soinVie);
   else bouclier = Math.min(JOUEUR.bouclierMax, bouclier + JOUEUR.soinBouclier);
   son.bonus();
-  const d = document.createElement('div');
-  d.className = 'popup bonus';
-  d.textContent = b.type === 'vie' ? '+ Vie' : '+ Bouclier';
-  d.style.left = L() / 2 + 'px';
-  d.style.top = H() / 2 + 50 + 'px';
-  $('popups').appendChild(d);
-  setTimeout(() => d.remove(), 950);
+  popupEcran(innerWidth / 2, innerHeight / 2 + 50, b.type === 'vie' ? '+ Vie' : '+ Bouclier', 'bonus');
   majHud();
 }
 
@@ -411,12 +489,21 @@ function mettrePause(p) {
 function maj(dt) {
   attenteTir -= dt;
   attenteGrappin -= dt;
-  depuisTir += dt;
-  if (tirEnfonce) tirer();
-  if (depuisTir > 0.25 && charges < JOUEUR.charges) {
-    recharge += dt;
-    if (recharge >= JOUEUR.recharge) { recharge = 0; charges++; majHud(); }
+  const meleePrete = attenteMelee > 0 && attenteMelee - dt <= 0;
+  attenteMelee -= dt;
+  if (meleePrete) majHud();
+  if (rechargement > 0) {
+    rechargement -= dt;
+    $('btn-recharge').style.setProperty('--p', (1 - Math.max(0, rechargement) / JOUEUR.rechargement).toFixed(3));
+    if (rechargement <= 0) {
+      rechargement = 0;
+      charges = JOUEUR.chargeur;
+      $('btn-recharge').style.setProperty('--p', '0');
+      son.rechargeFin();
+      majHud();
+    }
   }
+  if (tirEnfonce) tirer();
 
   // Apparitions et fin de vague
   if (aApparaitre.length) {
@@ -486,10 +573,10 @@ function maj(dt) {
     if (!corde.bonus && corde.t > 0.32) corde = null;
     if (!corde) majHud();
   }
-  if (attenteGrappin <= 0 && !corde) majHud();
+  if (attenteGrappin <= 0 && attenteGrappin + dt > 0 && !corde) majHud();
 }
 
-// ---------- Effets à l'écran ----------
+// ---------- Effets à l'écran (dessinés dans le repère de l'écran réel) ----------
 function chevron(x, y, a, force, danger) {
   fxc.save();
   fxc.translate(x, y);
@@ -518,39 +605,38 @@ function libelle(c) {
 }
 
 function dessinerEffets(dt) {
-  const W = L(), Ht = H();
-  fxc.clearRect(0, 0, W, Ht);
+  const W = innerWidth, H = innerHeight;
+  fxc.clearRect(0, 0, W, H);
 
-  // Traits de tir
-  for (let i = traces.length - 1; i >= 0; i--) {
-    const t = traces[i];
-    t.t += dt;
-    if (t.t > 0.12) { traces.splice(i, 1); continue; }
-    const k = 1 - t.t / 0.12;
+  // Onde de choc de la mêlée
+  for (let i = ondes.length - 1; i >= 0; i--) {
+    const o = ondes[i];
+    o.t += dt;
+    if (o.t > 0.35) { ondes.splice(i, 1); continue; }
+    const k = o.t / 0.35;
     fxc.save();
-    fxc.globalAlpha = k;
-    fxc.strokeStyle = '#8BE9FF';
-    fxc.shadowColor = '#8BE9FF';
-    fxc.shadowBlur = 16;
-    fxc.lineCap = 'round';
-    fxc.lineWidth = 2 + 4 * k;
+    fxc.globalAlpha = 1 - k;
+    fxc.strokeStyle = '#FFD36E';
+    fxc.shadowColor = '#FFD36E';
+    fxc.shadowBlur = 18;
+    fxc.lineWidth = 10 * (1 - k) + 2;
     fxc.beginPath();
-    fxc.moveTo(t.x0, t.y0);
-    fxc.lineTo(t.x1, t.y1);
+    fxc.arc(W / 2, H / 2, 40 + k * Math.max(W, H) * 0.45, 0, Math.PI * 2);
     fxc.stroke();
     fxc.restore();
   }
 
-  // Corde du grappin
+  // Corde du grappin, depuis le bouton Grappin
   if (corde) {
-    const x0 = 100, y0 = Ht - 70;
+    const g = centreBouton('btn-grappin');
+    const x0 = g.x, y0 = g.y;
     let x1, y1;
     if (corde.bonus) {
       const e = versEcran(corde.bonus.sprite.position);
       x1 = e.x; y1 = e.y;
     } else {
       const k = corde.t < 0.16 ? corde.t / 0.16 : Math.max(0, 1 - (corde.t - 0.16) / 0.16);
-      x1 = lerp(x0, W / 2, k); y1 = lerp(y0, Ht / 2, k);
+      x1 = lerp(x0, W / 2, k); y1 = lerp(y0, H / 2, k);
     }
     fxc.save();
     fxc.strokeStyle = '#7CF29A';
@@ -581,7 +667,7 @@ function dessinerEffets(dt) {
       let dx = c.x, dy = c.y;
       if (Math.abs(dx) < 1e-3 && Math.abs(dy) < 1e-3) dy = -1;
       const a = Math.atan2(dy, dx);
-      const x = W / 2 + Math.cos(a) * (W / 2 - 72), y = Ht / 2 - Math.sin(a) * (Ht / 2 - 72);
+      const x = W / 2 + Math.cos(a) * (W / 2 - 72), y = H / 2 - Math.sin(a) * (H / 2 - 72);
       const force = clamp(1 - (s.r - 1.5) / 10, 0.15, 1);
       chevron(x, y, a, force, s.r < 4);
       if (s.r < alerteR) { alerteR = s.r; alerte = libelle(c); }
@@ -605,13 +691,16 @@ function dessinerRadar() {
   rc.strokeStyle = 'rgba(139,233,255,0.35)';
   rc.lineWidth = 2;
   for (const k of [1, 0.5]) { rc.beginPath(); rc.arc(0, 0, R * k, 0, Math.PI * 2); rc.stroke(); }
-  const demi = THREE.MathUtils.degToRad(camera.fov * camera.aspect / 2);
+  // Champ de vision horizontal réel (l'écran peut être tenu de côté)
+  const demiV = rad(camera.fov / 2);
+  const demi = angleForce != null ? demiV : Math.atan(Math.tan(demiV) * camera.aspect);
   rc.fillStyle = 'rgba(139,233,255,0.16)';
   rc.beginPath(); rc.moveTo(0, 0); rc.arc(0, 0, R, -Math.PI / 2 - Math.min(demi, 1.2), -Math.PI / 2 + Math.min(demi, 1.2)); rc.closePath(); rc.fill();
   const cap = capCamera();
   const point = (x, z, couleur, taille) => {
-    const ang = Math.atan2(x, -z) - cap;
-    const dist = Math.min(1, Math.hypot(x, z) / 15) * R;
+    const dx = x - joueur.x, dz = z - joueur.z;
+    const ang = Math.atan2(dx, -dz) - cap;
+    const dist = Math.min(1, Math.hypot(dx, dz) / 15) * R;
     rc.fillStyle = couleur;
     rc.shadowColor = couleur;
     rc.shadowBlur = 8;
@@ -651,15 +740,16 @@ function boucle(t) {
   visee.update(dt);
   appliquerDisposition();
   camera.updateMatrixWorld();
-  if (etat === 'jeu') { maj(dt); particules.update(dt); }
+  joueur.copy(camera.position);
+  if (etat === 'jeu') { maj(dt); particules.update(dt); lasers.update(dt, camera); }
   effetsEcran(dt);
-  renderer.render(scene, camera);
+  if (!suivi) renderer.render(scene, cameraJeu); // avec le suivi, le moteur 8th Wall dessine
   dessinerEffets(dt);
   if (etat === 'jeu' || etat === 'pause') dessinerRadar();
 }
 requestAnimationFrame(boucle);
 
-// ---------- Caméra du téléphone ----------
+// ---------- Caméra du téléphone (sans suivi des déplacements) ----------
 async function demarrerCamera() {
   if (!navigator.mediaDevices?.getUserMedia) return false;
   try {
@@ -676,6 +766,42 @@ async function demarrerCamera() {
   }
 }
 
+// ---------- Suivi des déplacements (8th Wall) ----------
+async function lancerSuivi() {
+  const xr = $('xr');
+  const d = Math.min(devicePixelRatio, 2);
+  xr.width = Math.round(innerWidth * d);
+  xr.height = Math.round(innerHeight * d);
+  document.body.classList.add('suivi');
+  try {
+    suivi = await demarrerSuivi({
+      THREE,
+      canvas: xr,
+      hauteur: HAUTEUR_YEUX,
+      statut: s => { $('suivi-etat').hidden = !(s === 'LIMITED' && etat === 'jeu'); }
+    });
+  } catch (e) {
+    document.body.classList.remove('suivi');
+    suivi = null;
+    return e.message || 'erreur inconnue';
+  }
+  // Le contenu du jeu passe dans la scène du moteur, et la caméra du moteur devient la nôtre.
+  suivi.scene.add(contenu);
+  camera = suivi.camera;
+  visee.mode = 'suivi';
+  return null;
+}
+
+function quitterSuivi() {
+  if (!suivi) return;
+  arreterSuivi(suivi.XR8);
+  scene.add(contenu);
+  camera = cameraJeu;
+  suivi = null;
+  document.body.classList.remove('suivi');
+  $('suivi-etat').hidden = true;
+}
+
 async function demanderVerrou() {
   try { verrouEcran = await navigator.wakeLock?.request('screen'); } catch (e) { verrouEcran = null; }
 }
@@ -686,23 +812,37 @@ function libererVerrou() {
 
 function appliquerMode() {
   document.body.classList.toggle('ar', modeCamera);
-  decor.visible = !modeCamera;
-  redimensionner();
+  decor.visible = !modeCamera && !suivi;
+  dispo = '';
+  appliquerDisposition();
 }
 
 async function commencer(avecCamera) {
   son.demarrer();
-  const pGyro = visee.demanderGyro();
-  const pCam = avecCamera ? demarrerCamera() : Promise.resolve(false);
+  const pGyro = visee.demanderGyro(); // doit partir dans le clic (iPhone)
   $('btn-ar').disabled = $('btn-sans').disabled = true;
-  $('t-mode').textContent = 'Démarrage…';
-  const [gyro, cam] = await Promise.all([pGyro, pCam, mediasPrets]);
-  modeCamera = cam;
-  if (gyro) visee.utiliserGyro();
-  appliquerMode();
   const notes = [];
-  if (avecCamera && !cam) notes.push('Caméra indisponible : partie sans caméra.');
-  if (!gyro) notes.push('Gyroscope indisponible : fais glisser pour viser, touche l\'écran ou Espace pour tirer, G pour le grappin.');
+  if (!avecCamera) quitterSuivi();
+  if (avecCamera && !suivi && suiviPossible()) {
+    $('t-mode').textContent = 'Démarrage du suivi des déplacements… (la première fois, environ 7 Mo à télécharger)';
+    const erreur = await lancerSuivi();
+    if (erreur) notes.push(`Suivi des déplacements indisponible (${erreur}) : les spectres restent autour de toi.`);
+  } else {
+    $('t-mode').textContent = 'Démarrage…';
+  }
+  let gyro = false, cam = false;
+  if (suivi) {
+    await Promise.all([pGyro.then(g => { gyro = g; }), mediasPrets]);
+    modeCamera = true;
+  } else {
+    const r = await Promise.all([pGyro, avecCamera ? demarrerCamera() : Promise.resolve(false), mediasPrets]);
+    gyro = r[0]; cam = r[1];
+    modeCamera = cam;
+    if (gyro) visee.utiliserGyro();
+    if (avecCamera && !cam) notes.push('Caméra indisponible : partie sans caméra.');
+    if (!gyro) notes.push('Gyroscope indisponible : fais glisser pour viser, touche l\'écran ou Espace pour tirer, G pour le grappin, F pour la mêlée, R pour recharger.');
+  }
+  appliquerMode();
   $('t-mode').textContent = notes.join(' ');
   $('btn-ar').disabled = $('btn-sans').disabled = false;
   nouvellePartie();
@@ -716,7 +856,11 @@ $('btn-accueil').addEventListener('click', () => { nettoyer(); etat = 'accueil';
 $('btn-quitter').addEventListener('click', () => { nettoyer(); son.ambiance(false); etat = 'accueil'; montrer('accueil'); libererVerrou(); });
 $('btn-pause').addEventListener('click', () => mettrePause(true));
 $('btn-reprendre').addEventListener('click', () => mettrePause(false));
-$('btn-recentrer').addEventListener('click', () => { visee.recentrer(); mettrePause(false); });
+$('btn-recentrer').addEventListener('click', () => {
+  if (suivi) { try { suivi.XR8.XrController.recenter(); } catch (e) { /* rien */ } }
+  else visee.recentrer();
+  mettrePause(false);
+});
 $('btn-son').addEventListener('click', e => {
   son.couper(!son.coupe);
   e.currentTarget.textContent = son.coupe ? 'Son : coupé' : 'Son : activé';
@@ -727,6 +871,8 @@ const tir = $('btn-tir');
 tir.addEventListener('pointerdown', e => { e.preventDefault(); if (etat === 'jeu') { tirEnfonce = true; tirer(); } });
 for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) tir.addEventListener(ev, () => { tirEnfonce = false; });
 $('btn-grappin').addEventListener('pointerdown', e => { e.preventDefault(); if (etat === 'jeu') grappin(); });
+$('btn-melee').addEventListener('pointerdown', e => { e.preventDefault(); if (etat === 'jeu') melee(); });
+$('btn-recharge').addEventListener('pointerdown', e => { e.preventDefault(); if (etat === 'jeu') recharger(); });
 visee.surTape = () => { if (etat === 'jeu') tirer(); };
 
 addEventListener('keydown', e => {
@@ -734,6 +880,8 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === ' ' && etat === 'jeu') { e.preventDefault(); tirEnfonce = true; tirer(); }
   else if ((k === 'g' || k === 'e') && etat === 'jeu') grappin();
+  else if ((k === 'f' || k === 'v') && etat === 'jeu') melee();
+  else if (k === 'r' && etat === 'jeu') recharger();
   else if (k === 'p' || k === 'escape') mettrePause(etat === 'jeu');
 });
 addEventListener('keyup', e => { if (e.key === ' ') tirEnfonce = false; });
@@ -742,7 +890,11 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 
 // Accès pour les tests automatisés (adresse terminée par ?test).
 if (new URLSearchParams(location.search).has('test')) {
-  window.__jeu = { camera, visee, get spectres() { return spectres; }, get bonus() { return bonus; }, tirer, grappin, apparaitre, lacherBonus, lancerVague, get vie() { return vie; }, get bouclier() { return bouclier; } };
+  window.__jeu = {
+    get camera() { return camera; }, visee, joueur, get spectres() { return spectres; }, get bonus() { return bonus; },
+    tirer, grappin, melee, recharger, apparaitre, lacherBonus, lancerVague, lasers,
+    get vie() { return vie; }, get bouclier() { return bouclier; }, get charges() { return charges; }
+  };
 }
 
 // ---------- Chargement ----------

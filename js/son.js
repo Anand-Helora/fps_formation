@@ -72,15 +72,64 @@ export class Son {
     return b;
   }
 
+  // Tir laser : un « piou » qui descend très vite, avec une résonance métallique.
   tir() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    const g = this._gain(0); this._env(g.gain, t, 0.45, 0.004, 0.12);
-    this._bruit(t, 0.16, this._filtre('bandpass', 2400, 0.8, g));
-    const g2 = this._gain(0); this._env(g2.gain, t, 0.6, 0.003, 0.16);
-    this._osc('sine', 160, t, 0.2, g2).frequency.exponentialRampToValueAtTime(45, t + 0.16);
-    const g3 = this._gain(0); this._env(g3.gain, t, 0.1, 0.002, 0.08);
-    this._osc('square', 1400, t, 0.1, g3).frequency.exponentialRampToValueAtTime(500, t + 0.08);
+    const sortie = this._gain(0);
+    this._env(sortie.gain, t, 0.42, 0.003, 0.24);
+    // Résonance métallique : un écho très court qui se renvoie sur lui-même.
+    const echo = this.ctx.createDelay(0.05);
+    echo.delayTime.value = 0.0085;
+    const retour = this.ctx.createGain();
+    retour.gain.value = 0.55;
+    echo.connect(retour);
+    retour.connect(echo);
+    echo.connect(sortie);
+    const entree = this._filtre('bandpass', 1900, 0.7, sortie);
+    entree.connect(echo);
+    const d = 0.2 + Math.random() * 0.03;
+    const f0 = 2600 + Math.random() * 400;
+    this._osc('sawtooth', f0, t, d + 0.05, entree).frequency.exponentialRampToValueAtTime(170, t + d);
+    const g2 = this._gain(0.5, entree);
+    this._osc('square', f0 * 0.71, t, d + 0.05, g2).frequency.exponentialRampToValueAtTime(120, t + d * 0.9);
+    const g3 = this._gain(0); this._env(g3.gain, t, 0.25, 0.001, 0.03);
+    this._bruit(t, 0.04, this._filtre('highpass', 3000, 0.7, g3));
+  }
+
+  // Début de recharge : déclic puis bourdonnement qui monte.
+  recharge(duree) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const g = this._gain(0); this._env(g.gain, t, 0.3, 0.001, 0.05);
+    this._bruit(t, 0.06, this._filtre('bandpass', 2500, 3, g));
+    const g2 = this._gain(0);
+    g2.gain.setValueAtTime(0.0001, t + 0.08);
+    g2.gain.exponentialRampToValueAtTime(0.09, t + 0.25);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + duree);
+    this._osc('triangle', 260, t + 0.08, duree, g2).frequency.exponentialRampToValueAtTime(1300, t + duree);
+  }
+
+  // Fin de recharge : double déclic.
+  rechargeFin() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    [0, 0.07].forEach((d, i) => {
+      const g = this._gain(0); this._env(g.gain, t + d, i ? 0.35 : 0.25, 0.001, 0.05);
+      this._bruit(t + d, 0.07, this._filtre('bandpass', i ? 1600 : 2800, 3, g));
+    });
+  }
+
+  // Coup de mêlée : souffle et choc sourd.
+  melee() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const g = this._gain(0); this._env(g.gain, t, 0.5, 0.02, 0.25);
+    const f = this._filtre('bandpass', 400, 1.2, g);
+    f.frequency.exponentialRampToValueAtTime(2200, t + 0.22);
+    this._bruit(t, 0.3, f);
+    const g2 = this._gain(0); this._env(g2.gain, t + 0.05, 0.8, 0.005, 0.3);
+    this._osc('sine', 95, t + 0.05, 0.35, g2).frequency.exponentialRampToValueAtTime(38, t + 0.32);
   }
 
   vide() {
