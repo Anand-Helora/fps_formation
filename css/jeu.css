@@ -33,13 +33,28 @@ html, body {
 button { font-family: inherit; touch-action: none; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-#monde, #monde > *, #zone, #ombre, #degats, #popups {
+#camera, #couche, #monde, #monde > *, #zone, #ombre, #degats, #popups {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 #camera { object-fit: cover; display: none; background: #000; }
+
+/* Rotation faite par le jeu : la couche prend les dimensions d'un écran en paysage et pivote.
+   Les éléments « fixed » à l'intérieur se placent alors dans la couche pivotée. */
+body.force-paysage #couche {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  width: var(--couche-l);
+  height: var(--couche-h);
+  transform: translate(-50%, -50%) rotate(var(--couche-rot));
+  --haut: 14px;
+  --bas: 14px;
+  --gauche: max(22px, env(safe-area-inset-top));
+  --droite: max(22px, env(safe-area-inset-top));
+}
 body.ar #camera { display: block; }
 #scene, #effets { display: block; }
 #effets, #ombre, #degats, #popups { pointer-events: none; }
@@ -201,15 +216,24 @@ button:disabled { opacity: 0.5; }
 .resultats div { display: flex; flex-direction: column; gap: 2px; }
 .resultats strong { font-size: 30px; }
 
-.ecran-paysage {
-  position: fixed; inset: 0;
-  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-  background: #0b0e16; color: var(--accent); font-size: 18px; text-align: center; padding: 24px;
-  z-index: 10;
-}
+.conseil-paysage { display: none; }
 @media (orientation: portrait) and (pointer: coarse) {
-  .ecran-paysage { display: flex; }
+  .conseil-paysage { display: block; color: var(--accent) !important; }
 }
+
+/* Partie en portrait (téléphone tenu droit) : l'interface se resserre */
+body.portrait .barre-haut { flex-wrap: wrap; row-gap: 8px; }
+body.portrait .centre { order: 3; flex-basis: 100%; flex-direction: row; justify-content: center; gap: 10px; padding: 5px 12px; }
+body.portrait .jauge span { width: 62px; }
+body.portrait .piste { width: 80px; }
+body.portrait .score { min-width: 0; }
+body.portrait #t-score { font-size: 18px; }
+body.portrait .bas-droite { flex-direction: column; align-items: flex-end; gap: 8px; }
+body.portrait .charges { margin-bottom: 0; padding: 6px 10px; }
+body.portrait .grappin { width: 76px; height: 76px; }
+body.portrait .tir { width: 86px; height: 86px; }
+body.portrait #radar { width: 80px; height: 80px; }
+body.portrait .annonce { top: calc(var(--haut) + 104px); bottom: auto; max-width: 88vw; }
 
 /* Écrans étroits : l'annonce passe sous la barre du haut */
 @media (max-width: 760px) {
@@ -217,6 +241,11 @@ button:disabled { opacity: 0.5; }
   .annonce strong { font-size: 19px; }
   .annonce span { font-size: 12px; }
 }
+
+/* En rotation faite par le jeu, l'écran est large : l'annonce reprend sa place en bas */
+body.force-paysage .annonce { top: auto; bottom: var(--bas); min-width: 240px; max-width: min(380px, calc(var(--couche-l) - 520px)); }
+body.force-paysage .annonce strong { font-size: 22px; }
+body.force-paysage .annonce span { font-size: 13px; }
 
 /* Petits écrans en paysage */
 @media (max-height: 360px) {

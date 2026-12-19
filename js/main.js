@@ -95,9 +95,40 @@ function creerDecor() {
   return g;
 }
 
+// ---------- Disposition : paysage, portrait, ou paysage imposé par le jeu ----------
+// Si l'écran reste en portrait (rotation verrouillée, ou appli qui ne pivote pas) alors que le
+// téléphone est tenu en paysage, le jeu fait pivoter lui-même tout l'affichage d'un quart de tour.
+let angleForce = null;
+let dispo = '';
+function L() { return angleForce != null ? innerHeight : innerWidth; }
+function H() { return angleForce != null ? innerWidth : innerHeight; }
+
+function appliquerDisposition() {
+  const ecranPortrait = innerHeight > innerWidth;
+  let force = null;
+  if (ecranPortrait && visee.mode === 'gyro') {
+    if (visee.tenue === 'gauche') force = 90;
+    else if (visee.tenue === 'droite') force = -90;
+  }
+  const cle = `${innerWidth}x${innerHeight}:${force}`;
+  if (cle === dispo) return;
+  dispo = cle;
+  angleForce = force;
+  visee.angleForce = force;
+  const b = document.body;
+  b.classList.toggle('force-paysage', force != null);
+  b.classList.toggle('portrait', ecranPortrait && force == null);
+  if (force != null) {
+    b.style.setProperty('--couche-l', innerHeight + 'px');
+    b.style.setProperty('--couche-h', innerWidth + 'px');
+    b.style.setProperty('--couche-rot', force + 'deg');
+  }
+  redimensionner();
+}
+
 // ---------- Taille de l'écran ----------
 function redimensionner() {
-  const w = innerWidth, h = innerHeight;
+  const w = L(), h = H();
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   const long = modeCamera ? 65 : 80; // champ de vision sur le grand côté de l'écran
@@ -110,15 +141,15 @@ function redimensionner() {
   fx.height = Math.round(h * d);
   fxc.setTransform(d, 0, 0, d, 0, 0);
 }
-addEventListener('resize', redimensionner);
-redimensionner();
+addEventListener('resize', appliquerDisposition);
+addEventListener('orientationchange', () => setTimeout(appliquerDisposition, 200));
 
 // ---------- Outils de projection ----------
 function versCamera(pos) { return _v.copy(pos).applyMatrix4(camera.matrixWorldInverse); }
 function versEcran(pos) {
   const devant = versCamera(pos).z < 0;
   const p = pos.clone().project(camera);
-  return { x: (p.x + 1) / 2 * innerWidth, y: (1 - p.y) / 2 * innerHeight, devant, dedans: devant && Math.abs(p.x) < 1 && Math.abs(p.y) < 1 };
+  return { x: (p.x + 1) / 2 * L(), y: (1 - p.y) / 2 * H(), devant, dedans: devant && Math.abs(p.x) < 1 && Math.abs(p.y) < 1 };
 }
 function estVu(pos, f = 0.85) {
   if (versCamera(pos).z >= 0) return false;
@@ -272,7 +303,7 @@ function tirer() {
     const s = h.object.userData.spectre;
     if (estOpaque(s, h.uv)) { touche = s; point = h.point; break; }
   }
-  const x0 = innerWidth - 120, y0 = innerHeight - 64;
+  const x0 = L() - 120, y0 = H() - 64;
   if (touche) {
     const e = versEcran(point);
     traces.push({ x0, y0, x1: e.x, y1: e.y, t: 0 });
@@ -281,7 +312,7 @@ function tirer() {
     marqueur = 1;
     if (touche.toucher()) tuer(touche, point);
   } else {
-    traces.push({ x0, y0, x1: innerWidth / 2, y1: innerHeight / 2, t: 0 });
+    traces.push({ x0, y0, x1: L() / 2, y1: H() / 2, t: 0 });
   }
   majHud();
 }
@@ -322,8 +353,8 @@ function prendreBonus(b) {
   const d = document.createElement('div');
   d.className = 'popup bonus';
   d.textContent = b.type === 'vie' ? '+ Vie' : '+ Bouclier';
-  d.style.left = innerWidth / 2 + 'px';
-  d.style.top = innerHeight / 2 + 50 + 'px';
+  d.style.left = L() / 2 + 'px';
+  d.style.top = H() / 2 + 50 + 'px';
   $('popups').appendChild(d);
   setTimeout(() => d.remove(), 950);
   majHud();
@@ -487,8 +518,8 @@ function libelle(c) {
 }
 
 function dessinerEffets(dt) {
-  const W = innerWidth, H = innerHeight;
-  fxc.clearRect(0, 0, W, H);
+  const W = L(), Ht = H();
+  fxc.clearRect(0, 0, W, Ht);
 
   // Traits de tir
   for (let i = traces.length - 1; i >= 0; i--) {
@@ -512,14 +543,14 @@ function dessinerEffets(dt) {
 
   // Corde du grappin
   if (corde) {
-    const x0 = 100, y0 = H - 70;
+    const x0 = 100, y0 = Ht - 70;
     let x1, y1;
     if (corde.bonus) {
       const e = versEcran(corde.bonus.sprite.position);
       x1 = e.x; y1 = e.y;
     } else {
       const k = corde.t < 0.16 ? corde.t / 0.16 : Math.max(0, 1 - (corde.t - 0.16) / 0.16);
-      x1 = lerp(x0, W / 2, k); y1 = lerp(y0, H / 2, k);
+      x1 = lerp(x0, W / 2, k); y1 = lerp(y0, Ht / 2, k);
     }
     fxc.save();
     fxc.strokeStyle = '#7CF29A';
@@ -550,7 +581,7 @@ function dessinerEffets(dt) {
       let dx = c.x, dy = c.y;
       if (Math.abs(dx) < 1e-3 && Math.abs(dy) < 1e-3) dy = -1;
       const a = Math.atan2(dy, dx);
-      const x = W / 2 + Math.cos(a) * (W / 2 - 72), y = H / 2 - Math.sin(a) * (H / 2 - 72);
+      const x = W / 2 + Math.cos(a) * (W / 2 - 72), y = Ht / 2 - Math.sin(a) * (Ht / 2 - 72);
       const force = clamp(1 - (s.r - 1.5) / 10, 0.15, 1);
       chevron(x, y, a, force, s.r < 4);
       if (s.r < alerteR) { alerteR = s.r; alerte = libelle(c); }
@@ -618,6 +649,7 @@ function boucle(t) {
   dernier = t;
   if (etat === 'accueil' && visee.mode === 'glisser') visee.lacet += dt * 0.05;
   visee.update(dt);
+  appliquerDisposition();
   camera.updateMatrixWorld();
   if (etat === 'jeu') { maj(dt); particules.update(dt); }
   effetsEcran(dt);

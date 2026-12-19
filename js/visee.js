@@ -7,6 +7,9 @@ const Q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // regar
 const euler = new THREE.Euler();
 const q0 = new THREE.Quaternion();
 const qy = new THREE.Quaternion();
+const qd = new THREE.Quaternion();
+const haut = new THREE.Vector3();
+const droite = new THREE.Vector3();
 const rad = THREE.MathUtils.degToRad;
 
 function angleEcran() {
@@ -27,6 +30,11 @@ export class Visee {
     this.decalage = 0;
     this.pret = false;
     this.gyroRecu = false;
+    // Orientation réelle du téléphone, lue au gyroscope : 'portrait', 'gauche' (haut du téléphone à gauche)
+    // ou 'droite'. Sert quand l'écran ne pivote pas tout seul (rotation verrouillée).
+    this.tenue = 'portrait';
+    // Angle d'écran imposé par le jeu quand il fait pivoter l'affichage lui-même (90, -90 ou null).
+    this.angleForce = null;
     this.touches = new Set();
     this.surTape = null;
     this._pointeurs();
@@ -100,7 +108,15 @@ export class Visee {
     if (this.mode === 'gyro' && this.lecture) {
       const L = this.lecture;
       euler.set(rad(L.beta || 0), rad(L.alpha || 0), -rad(L.gamma || 0), 'YXZ');
-      this.cible.setFromEuler(euler).multiply(Q1).multiply(q0.setFromAxisAngle(Z, -angleEcran()));
+      qd.setFromEuler(euler).multiply(Q1);
+      // Quel bord du téléphone pointe vers le haut ? (avec une marge, pour ne pas basculer sans arrêt)
+      haut.set(0, 1, 0).applyQuaternion(qd);
+      droite.set(1, 0, 0).applyQuaternion(qd);
+      if (droite.y > 0.6) this.tenue = 'gauche';
+      else if (droite.y < -0.6) this.tenue = 'droite';
+      else if (haut.y > 0.6) this.tenue = 'portrait';
+      const angle = this.angleForce != null ? rad(this.angleForce) : angleEcran();
+      this.cible.copy(qd).multiply(q0.setFromAxisAngle(Z, -angle));
       this.cible.premultiply(qy.setFromAxisAngle(Y, this.decalage));
       if (!this.pret) { this.camera.quaternion.copy(this.cible); this.pret = true; }
       else this.camera.quaternion.slerp(this.cible, 1 - Math.pow(1e-8, dt));

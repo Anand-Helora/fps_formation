@@ -20,8 +20,11 @@
 </head>
 <body>
 
+<video id="camera" playsinline muted autoplay></video>
+
+<!-- Tout ce qui suit pivote d'un bloc quand le téléphone est en paysage mais que l'écran reste en portrait. -->
+<div id="couche">
 <div id="monde">
-  <video id="camera" playsinline muted autoplay></video>
   <canvas id="scene"></canvas>
   <canvas id="effets"></canvas>
 </div>
@@ -100,6 +103,7 @@
       <button id="btn-ar" class="principal">Jouer en réalité augmentée</button>
       <button id="btn-sans" class="secondaire">Jouer sans caméra</button>
     </div>
+    <p class="note conseil-paysage">Une fois la partie lancée, tourne ton téléphone en paysage : l'affichage suit, même si la rotation de l'écran est verrouillée.</p>
     <p id="t-chargement" class="note">Chargement des spectres…</p>
     <p id="t-mode" class="note" aria-live="polite"></p>
     <p class="note">Record : <span id="t-record">0</span></p>
@@ -134,9 +138,6 @@
   </div>
 </section>
 
-<div id="paysage" class="ecran-paysage" aria-live="polite">
-  <svg viewBox="0 0 48 48" width="56" height="56" aria-hidden="true"><rect x="8" y="14" width="32" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M14 8 A18 18 0 0 1 34 8" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M34 8 L30 6 M34 8 L32 12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
-  <p>Tourne ton téléphone en paysage</p>
 </div>
 
 <script type="module" src="js/main.js"></script>
