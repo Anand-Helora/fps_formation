@@ -1,0 +1,16 @@
+{
+  "name": "Chasse aux spectres",
+  "short_name": "Spectres",
+  "description": "Jeu de tir en réalité augmentée : vise les spectres en bougeant ton téléphone.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0b0e16",
+  "theme_color": "#0b0e16",
+  "icons": [
+    { "src": "assets/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icone-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

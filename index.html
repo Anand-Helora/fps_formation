@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Chasse aux spectres</title>
+<meta name="claude:search" content="Jeu de tir en réalité augmentée pour téléphone : des spectres inspirés du folklore coréen arrivent de tous les côtés, y compris du plafond et du sol, et on les vise en bougeant le téléphone. Vue caméra avec viseur au centre, barres de vie et de bouclier, radar, boutons Tirer et Grappin, vagues de plus en plus dures. Un jeu de survie horreur façon chasse aux fantômes.">
+<meta name="theme-color" content="#0b0e16">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Spectres">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icone-180.png">
+<link rel="icon" href="assets/icone-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oxanium:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/jeu.css">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }</script>
+</head>
+<body>
+
+<div id="monde">
+  <video id="camera" playsinline muted autoplay></video>
+  <canvas id="scene"></canvas>
+  <canvas id="effets"></canvas>
+</div>
+<div id="ombre"></div>
+<div id="degats"></div>
+<div id="zone" aria-hidden="true"></div>
+<div id="popups"></div>
+
+<div id="hud" hidden>
+  <div class="barre-haut">
+    <div class="groupe">
+      <button id="btn-pause" class="rond" aria-label="Pause">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+      </button>
+      <div class="panneau jauges">
+        <div class="jauge"><span>Vie</span><div class="piste"><div id="j-vie" class="rempli vie"></div></div></div>
+        <div class="jauge"><span>Bouclier</span><div class="piste"><div id="j-bouclier" class="rempli bouclier"></div></div></div>
+      </div>
+    </div>
+    <div class="panneau centre">
+      <span class="petit" id="t-vague">Vague 1</span>
+      <span id="t-restants">&nbsp;</span>
+    </div>
+    <div class="panneau score">
+      <span class="petit">Score</span>
+      <span id="t-score">0</span>
+    </div>
+  </div>
+
+  <div id="alerte" class="alerte" hidden>
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3 L22 20 H2 Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M12 9 V14 M12 17 V17.2" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+    <span id="alerte-texte"></span>
+  </div>
+
+  <svg id="viseur" viewBox="0 0 76 76" role="img" aria-label="Viseur">
+    <circle cx="38" cy="38" r="22" fill="none" stroke="currentColor" stroke-width="2"/>
+    <g stroke="currentColor" stroke-width="3" stroke-linecap="round">
+      <line x1="38" y1="4" x2="38" y2="14"/><line x1="38" y1="62" x2="38" y2="72"/>
+      <line x1="4" y1="38" x2="14" y2="38"/><line x1="62" y1="38" x2="72" y2="38"/>
+    </g>
+    <g class="croix" stroke-width="3" stroke-linecap="round">
+      <line x1="26" y1="26" x2="32" y2="32"/><line x1="50" y1="26" x2="44" y2="32"/>
+      <line x1="26" y1="50" x2="32" y2="44"/><line x1="50" y1="50" x2="44" y2="44"/>
+    </g>
+    <circle cx="38" cy="38" r="2.5" fill="currentColor"/>
+  </svg>
+
+  <div id="annonce" class="annonce" hidden><strong></strong><span></span></div>
+
+  <div class="bas-gauche">
+    <button id="btn-grappin" class="action grappin" aria-label="Lancer le grappin">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path d="M16 3 V18 M16 18 C16 25 8 25 8 19 M16 18 C16 25 24 25 24 19 M11 6 H21" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+      Grappin
+    </button>
+    <canvas id="radar" width="184" height="184" role="img" aria-label="Radar des spectres et des bonus"></canvas>
+  </div>
+
+  <div class="bas-droite">
+    <div class="panneau charges">
+      <span class="petit" id="t-charges">Charges 6 / 6</span>
+      <div id="points-charges"></div>
+    </div>
+    <button id="btn-tir" class="action tir" aria-label="Tirer">
+      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M18 2 L7 18 H15 L13 30 L25 13 H17 Z" fill="currentColor"/></svg>
+      Tirer
+    </button>
+  </div>
+</div>
+
+<section id="accueil" class="ecran">
+  <div class="carte">
+    <p class="sur-titre">Réalité augmentée</p>
+    <h1>Chasse aux spectres</h1>
+    <p>Les spectres arrivent de partout, même du plafond et du sol. Tourne-toi avec ton téléphone pour viser, tire avant qu'ils ne te touchent, et attrape les bonus au grappin.</p>
+    <div class="boutons">
+      <button id="btn-ar" class="principal">Jouer en réalité augmentée</button>
+      <button id="btn-sans" class="secondaire">Jouer sans caméra</button>
+    </div>
+    <p id="t-chargement" class="note">Chargement des spectres…</p>
+    <p id="t-mode" class="note" aria-live="polite"></p>
+    <p class="note">Record : <span id="t-record">0</span></p>
+  </div>
+</section>
+
+<section id="pause" class="ecran" hidden>
+  <div class="carte">
+    <h2>Pause</h2>
+    <div class="boutons">
+      <button id="btn-reprendre" class="principal">Reprendre</button>
+      <button id="btn-recentrer" class="secondaire">Recentrer la vue</button>
+      <button id="btn-son" class="secondaire" aria-pressed="true">Son : activé</button>
+      <button id="btn-quitter" class="secondaire">Quitter la partie</button>
+    </div>
+  </div>
+</section>
+
+<section id="fin" class="ecran" hidden>
+  <div class="carte">
+    <p class="sur-titre">Fin de partie</p>
+    <h2>Ils t'ont eu</h2>
+    <div class="resultats">
+      <div><span class="petit">Score</span><strong id="f-score">0</strong></div>
+      <div><span class="petit">Vague atteinte</span><strong id="f-vague">1</strong></div>
+    </div>
+    <p id="f-record" class="note"></p>
+    <div class="boutons">
+      <button id="btn-rejouer" class="principal">Rejouer</button>
+      <button id="btn-accueil" class="secondaire">Accueil</button>
+    </div>
+  </div>
+</section>
+
+<div id="paysage" class="ecran-paysage" aria-live="polite">
+  <svg viewBox="0 0 48 48" width="56" height="56" aria-hidden="true"><rect x="8" y="14" width="32" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M14 8 A18 18 0 0 1 34 8" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M34 8 L30 6 M34 8 L32 12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+  <p>Tourne ton téléphone en paysage</p>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
