@@ -57,7 +57,8 @@ export const JOUEUR = {
   chargeur: 12,        // tirs laser avant de devoir recharger
   cadence: 0.18,       // secondes entre deux tirs
   rechargement: 1.3,   // secondes pour recharger (bouton Recharger)
-  vitesseLaser: 30,    // m/s : assez lent pour voir le trait voyager
+  vitesseLaser: 16,    // m/s : assez lent pour voir le trait voyager
+  aideVisee: [16, 32], // rayons (pixels) des cercles testés autour du viseur si le centre passe à côté
   porteeAttaque: 1.35, // distance (m) à laquelle un spectre frappe
   degatsLeurre: 10,
   soinVie: 35,

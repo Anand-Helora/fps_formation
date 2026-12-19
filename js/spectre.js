@@ -162,28 +162,41 @@ function ellipse(uv) {
   return x * x + y * y < 1;
 }
 
-export function estOpaque(s, uv) {
+// Image réduite du spectre (76 × 104), lue une seule fois par tir et réutilisée pour tous les rayons.
+function masque(s, cache) {
+  if (cache && cache.has(s)) return cache.get(s);
+  let d = null;
   const m = s.media;
   const pret = s.def.image ? (m.complete && m.naturalWidth) : m.readyState >= 2;
-  if (!pret || !uv) return uv ? ellipse(uv) : true;
-  try {
-    tctx.clearRect(0, 0, 76, 104);
-    tctx.drawImage(m, 0, 0, 76, 104);
-    const x = Math.round(uv.x * 75), y = Math.round((1 - uv.y) * 103);
-    const x0 = Math.max(0, x - 2), y0 = Math.max(0, y - 2);
-    const d = tctx.getImageData(x0, y0, Math.min(5, 76 - x0), Math.min(5, 104 - y0)).data;
-    for (let i = 0; i < d.length; i += 4) {
-      let a = d[i + 3] / 255;
+  if (pret) {
+    try {
+      tctx.clearRect(0, 0, 76, 104);
+      tctx.drawImage(m, 0, 0, 76, 104);
+      d = tctx.getImageData(0, 0, 76, 104).data;
+    } catch (e) { d = null; }
+  }
+  if (cache) cache.set(s, d);
+  return d;
+}
+
+// Le point visé (uv sur l'image du spectre) tombe-t-il sur son corps, et non sur le vide autour ?
+export function estOpaque(s, uv, cache) {
+  if (!uv) return true;
+  const d = masque(s, cache);
+  if (!d) return ellipse(uv);
+  const x = Math.round(uv.x * 75), y = Math.round((1 - uv.y) * 103);
+  for (let j = Math.max(0, y - 2); j <= Math.min(103, y + 2); j++) {
+    for (let i = Math.max(0, x - 2); i <= Math.min(75, x + 2); i++) {
+      const k = (j * 76 + i) * 4;
+      let a = d[k + 3] / 255;
       if (!s.def.image) {
-        const k = d[i + 1] - Math.max(d[i], d[i + 2]);
-        a *= k > 60 ? 0 : (k > 18 ? (60 - k) / 42 : 1);
+        const g = d[k + 1] - Math.max(d[k], d[k + 2]);
+        a *= g > 60 ? 0 : (g > 18 ? (60 - g) / 42 : 1);
       }
       if (a > 0.5) return true;
     }
-    return false;
-  } catch (e) {
-    return ellipse(uv);
   }
+  return false;
 }
 
 // ---------- Spectre ----------

@@ -341,24 +341,44 @@ function tirer() {
   recul = 1;
   son.tir();
 
-  // Ce que vise le centre de l'écran (au pixel près sur le corps du spectre).
+  // Positions à jour, exactement comme à l'écran (le joueur et les spectres ont pu bouger).
+  camera.updateMatrixWorld();
+  contenu.updateMatrixWorld(true);
   raycaster.setFromCamera(CENTRE, camera);
   const direction = raycaster.ray.direction.clone();
   const cibles = spectres.filter(s => s.etat !== 'mort').map(s => s.mesh);
-  let touche = null, point = null;
-  for (const h of raycaster.intersectObjects(cibles, false)) {
-    if (h.point.y < SOL) continue;
-    const s = h.object.userData.spectre;
-    if (estOpaque(s, h.uv)) { touche = s; point = h.point; break; }
+  const lu = new Map(); // image de chaque spectre, lue une seule fois pour ce tir
+  const viser = ndc => {
+    raycaster.setFromCamera(ndc, camera);
+    for (const h of raycaster.intersectObjects(cibles, false)) {
+      if (h.point.y < SOL) continue;
+      const s = h.object.userData.spectre;
+      if (estOpaque(s, h.uv, lu)) return { s, point: h.point };
+    }
+    return null;
+  };
+  // Le centre du viseur d'abord, au pixel près sur le corps du spectre. S'il passe à côté, aide à la
+  // visée : on essaie deux petits cercles autour du centre, à l'intérieur du viseur.
+  let res = viser(CENTRE);
+  for (const px of JOUEUR.aideVisee) {
+    if (res) break;
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4;
+      const r = viser(new THREE.Vector2(Math.cos(a) * px * 2 / innerWidth, Math.sin(a) * px * 2 / innerHeight));
+      if (r && (!res || r.point.distanceTo(camera.position) < res.point.distanceTo(camera.position))) res = r;
+    }
   }
-  // Le trait part du canon, du côté du bouton Tirer, et file vers la cible.
+  const touche = res ? res.s : null;
+  const point = res ? res.point : null;
+  // Le trait part du canon, du côté du bouton Tirer, et file vers la cible en la suivant si elle bouge.
   const b = centreBouton('btn-tir');
-  const depart = versScene(lerp(innerWidth / 2, b.x, 0.8), lerp(innerHeight / 2, b.y, 0.8), 0.5);
-  const arrivee = point ? point.clone() : camera.position.clone().addScaledVector(direction, 40);
-  const decalage = touche ? point.clone().sub(touche.mesh.position) : null;
+  const depart = versScene(lerp(innerWidth / 2, b.x, 0.9), lerp(innerHeight / 2, b.y, 0.9), 0.45);
+  const local = touche ? touche.mesh.worldToLocal(point.clone()) : null; // point d'impact sur le spectre
+  const loin = camera.position.clone().addScaledVector(direction, 40);
+  const arrivee = touche ? () => touche.mesh.localToWorld(local.clone()) : loin;
   lasers.tirer(depart, arrivee, () => {
     if (!touche || touche.etat === 'mort') return;
-    const ici = touche.mesh.position.clone().add(decalage);
+    const ici = touche.mesh.localToWorld(local.clone());
     lasers.eclair(ici, 0.45, 0.12);
     particules.eclat(ici, 12, 0xff6a50);
     son.impact();
@@ -476,6 +496,9 @@ function mettrePause(p) {
     tirEnfonce = false;
     spectres.forEach(s => s.pause(true));
     son.ambiance(false);
+    $('t-infos').textContent = 'Mode : ' + (suivi
+      ? 'réalité augmentée avec suivi des déplacements'
+      : (modeCamera ? 'caméra' : 'sans caméra') + ', ' + (visee.mode === 'gyro' ? 'visée au gyroscope, sans suivi des déplacements' : 'visée au doigt'));
     montrer('pause');
   } else if (!p && etat === 'pause') {
     etat = 'jeu';

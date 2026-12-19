@@ -2,8 +2,10 @@
 // Le trait est un ruban toujours tourné vers la caméra, pour rester net sous tous les angles.
 import * as THREE from 'three';
 
-const LONGUEUR = 1.6;     // m, longueur du trait
-const LARGEUR = 0.075;    // m, largeur totale du ruban (halo compris)
+const LONGUEUR = 2.2;     // m, longueur du trait
+// Largeur du ruban proportionnelle à la distance à la caméra : le trait garde la même épaisseur à l'écran.
+const LARGEUR_PAR_METRE = 0.022;
+const LARGEUR_MIN = 0.022;
 
 // Texture du trait : u le long du trait (0 = queue, 1 = tête), v en travers.
 function textureTrait() {
@@ -64,9 +66,11 @@ export class Lasers {
       map: textureTrait(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
     });
     this.texLueur = textureLueur();
+    this.matTete = new THREE.SpriteMaterial({ map: this.texLueur, color: 0xff6a50, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   }
 
-  // depart et arrivee en coordonnées de la scène. surArrivee est appelé quand le trait touche.
+  // depart en coordonnées de la scène ; arrivee est un point, ou une fonction qui renvoie la position
+  // actuelle de la cible (le trait la suit si elle bouge). surArrivee est appelé quand le trait touche.
   tirer(depart, arrivee, surArrivee) {
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(12);
@@ -77,11 +81,13 @@ export class Lasers {
     m.frustumCulled = false;
     m.renderOrder = 5;
     this.scene.add(m);
-    const dir = arrivee.clone().sub(depart);
-    const dist = dir.length();
-    dir.normalize();
-    this.liste.push({ m, pos, depart: depart.clone(), dir, dist, fait: 0, arrive: false, surArrivee });
-    this.eclair(depart, 0.2, 0.07);
+    const cible = typeof arrivee === 'function' ? arrivee : (() => arrivee);
+    // Boule lumineuse à la tête du trait : elle garde la même taille à l'écran jusqu'à l'impact.
+    const tete = new THREE.Sprite(this.matTete);
+    tete.renderOrder = 6;
+    this.scene.add(tete);
+    this.liste.push({ m, tete, pos, depart: depart.clone(), cible, dir: new THREE.Vector3(), dist: 0, fait: 0, arrive: false, surArrivee });
+    this.eclair(depart, 0.18, 0.08);
   }
 
   eclair(pos, taille, duree) {
@@ -98,6 +104,11 @@ export class Lasers {
   update(dt, camera) {
     for (let i = this.liste.length - 1; i >= 0; i--) {
       const b = this.liste[i];
+      if (!b.arrive) {
+        b.dir.copy(b.cible()).sub(b.depart);
+        b.dist = b.dir.length();
+        b.dir.normalize();
+      }
       b.fait += this.vitesse * dt;
       const tete = Math.min(b.fait, b.dist);
       const queue = Math.max(0, Math.min(b.dist, b.fait - LONGUEUR));
@@ -105,19 +116,24 @@ export class Lasers {
       _b.copy(b.depart).addScaledVector(b.dir, tete);
       // Le ruban s'élargit perpendiculairement au trait et au regard de la caméra.
       _m.copy(_a).add(_b).multiplyScalar(0.5);
-      _cote.copy(camera.position).sub(_m).cross(b.dir).normalize().multiplyScalar(LARGEUR / 2);
+      _cote.copy(camera.position).sub(_m).cross(b.dir).normalize();
+      const la = Math.max(LARGEUR_MIN, _a.distanceTo(camera.position) * LARGEUR_PAR_METRE) / 2;
+      const lb = Math.max(LARGEUR_MIN, _b.distanceTo(camera.position) * LARGEUR_PAR_METRE) / 2;
       const p = b.pos;
-      p[0] = _a.x - _cote.x; p[1] = _a.y - _cote.y; p[2] = _a.z - _cote.z;
-      p[3] = _a.x + _cote.x; p[4] = _a.y + _cote.y; p[5] = _a.z + _cote.z;
-      p[6] = _b.x - _cote.x; p[7] = _b.y - _cote.y; p[8] = _b.z - _cote.z;
-      p[9] = _b.x + _cote.x; p[10] = _b.y + _cote.y; p[11] = _b.z + _cote.z;
+      p[0] = _a.x - _cote.x * la; p[1] = _a.y - _cote.y * la; p[2] = _a.z - _cote.z * la;
+      p[3] = _a.x + _cote.x * la; p[4] = _a.y + _cote.y * la; p[5] = _a.z + _cote.z * la;
+      p[6] = _b.x - _cote.x * lb; p[7] = _b.y - _cote.y * lb; p[8] = _b.z - _cote.z * lb;
+      p[9] = _b.x + _cote.x * lb; p[10] = _b.y + _cote.y * lb; p[11] = _b.z + _cote.z * lb;
       b.m.geometry.attributes.position.needsUpdate = true;
+      b.tete.visible = !b.arrive;
+      b.tete.position.copy(_b);
+      b.tete.scale.setScalar(Math.max(0.09, _b.distanceTo(camera.position) * 0.05));
       if (!b.arrive && b.fait >= b.dist) {
         b.arrive = true;
         b.surArrivee?.(b.depart.clone().addScaledVector(b.dir, b.dist));
       }
       if (queue >= b.dist) {
-        this.scene.remove(b.m);
+        this.scene.remove(b.m, b.tete);
         b.m.geometry.dispose();
         this.liste.splice(i, 1);
       }
@@ -138,7 +154,7 @@ export class Lasers {
   }
 
   vider() {
-    for (const b of this.liste) { this.scene.remove(b.m); b.m.geometry.dispose(); }
+    for (const b of this.liste) { this.scene.remove(b.m, b.tete); b.m.geometry.dispose(); }
     for (const e of this.eclairs) { this.scene.remove(e.s); e.s.material.dispose(); }
     this.liste.length = 0;
     this.eclairs.length = 0;
